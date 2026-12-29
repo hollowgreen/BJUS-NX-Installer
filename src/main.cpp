@@ -11,7 +11,7 @@
 using namespace bjus;
 static PadState pad;
 static Ui ui;
-static bool fast_mode=true;
+static unsigned connections=0;
 static bool exiting=false;
 static constexpr const char* bootlog="sdmc:/switch/BJUS/boot.log";
 static void log_step(const char* step,bool reset=false){
@@ -83,7 +83,7 @@ static void dialog(std::string title,std::string msg){
 }
 int main(int argc,char**argv){
  (void)argc;(void)argv;
- log_step("BJUS NX 0.1.2 - main entered",true);
+ log_step("BJUS NX 0.1.3 - main entered",true);
  padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);padUpdate(&pad);log_step("pad initialized");
  const bool safe_mode=(padGetButtons(&pad)&HidNpadButton_L)!=0;
  log_step("framebuffer init begin");
@@ -103,17 +103,17 @@ int main(int argc,char**argv){
   if(first_menu)log_step("state checked");
   const AppletType type=appletGetAppletType();bool title_mode=(type==AppletType_Application||type==AppletType_SystemApplication);
   const char* options[]={"Baixar jogo","Atualizar jogo / retomar","Jogar","Verificar arquivos","Atualizar aplicativo (GitHub)","Sair"};
-  if(!ui.menu(selected,ready,pending,version,free_space(),title_mode,fast_mode)){head("INSTALADOR EXPERIMENTAL 0.1.2");
+  if(!ui.menu(selected,ready,pending,version,free_space(),title_mode,connections)){head("INSTALADOR EXPERIMENTAL 0.1.3");
   printf("  BJUS: %-18s  SD livre: %.2f GiB\n",version.c_str(),free_space()/1073741824.);
   printf("  Estado: %s\n\n",pending?"Instalacao interrompida - retome":ready?"Pronto para testar":"Aguardando download");
   for(int i=0;i<6;++i)printf("  %s%s %s%s\x1b[0m\n",i==selected?"\x1b[1;36m":"",i==selected?">":" ",options[i],(i==2&&!ready)?" [bloqueado]":"");
   printf("\n  %s\n",title_mode?"Modo titulo: OK":"Abra segurando R sobre um jogo para jogar.");
   printf("  Jogo por Icarus / motor por Ikemen NX. Projeto nao oficial.\n");
-  printf("  Modo download: %s\n",fast_mode?"Rapido / 3 conexoes":"Normal / 1 conexao");
+  printf("  Modo download: %s\n",connections==0?"Automatico / 3-10":connections==10?"Turbo / 10 conexoes":connections==3?"Rapido / 3 conexoes":"Normal / 1 conexao");
   footer("Direcional selecionar     A confirmar     Y modo     + sair");}
   if(first_menu){log_step("menu rendered");first_menu=false;}
   bool action=false;
-  while(loop()){auto keys=padGetButtonsDown(&pad);if(keys&HidNpadButton_Plus){exiting=true;break;}if(keys&HidNpadButton_Y){fast_mode=!fast_mode;break;}if(keys&HidNpadButton_AnyUp){selected=(selected+5)%6;break;}if(keys&HidNpadButton_AnyDown){selected=(selected+1)%6;break;}if(keys&HidNpadButton_A){action=true;break;}svcSleepThread(16000000);}
+  while(loop()){auto keys=padGetButtonsDown(&pad);if(keys&HidNpadButton_Plus){exiting=true;break;}if(keys&HidNpadButton_Y){connections=connections==0?10:connections==10?3:connections==3?1:0;break;}if(keys&HidNpadButton_AnyUp){selected=(selected+5)%6;break;}if(keys&HidNpadButton_AnyDown){selected=(selected+1)%6;break;}if(keys&HidNpadButton_A){action=true;break;}svcSleepThread(16000000);}
   if(exiting)break;
   if(!action)continue;
   if(selected==5)break;
@@ -142,7 +142,7 @@ int main(int argc,char**argv){
    }
    log_step("sync begin");
    appletSetMediaPlaybackState(true);
-   sync_game(paths,feedback,confirm,free_space,selected==3,fast_mode?3:1);
+   sync_game(paths,feedback,confirm,free_space,selected==3,connections);
    log_step("sync completed");
    appletSetMediaPlaybackState(false);fsdevCommitDevice("sdmc");
    dialog("Instalacao concluida","Procedimento concluido. Selecione Jogar. O funcionamento do BJUS completo depende da compatibilidade do motor no Switch.");

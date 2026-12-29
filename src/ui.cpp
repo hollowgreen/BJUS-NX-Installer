@@ -52,7 +52,7 @@ bool begin(const std::string& subtitle){
  for(int y=0;y<H;++y){int x=1080-y/3;rect(x,y,W-x,1,rgb(10,29,47));rect(x-10,y,3,1,rgb(24,65,88));}
  rect(0,0,W,5,cyan);rect(0,105,W,1,edge);
  text(c,48,20,"BJUS NX",white);text(a,50,74,subtitle,muted);
- rounded(1040,33,193,49,20,edge);rounded(1042,35,189,45,18,dark);text(a,1062,42,"VERSÃO 0.1.2",cyan);return true;
+ rounded(1040,33,193,49,20,edge);rounded(1042,35,189,45,18,dark);text(a,1062,42,"VERSÃO 0.1.3",cyan);return true;
 }
 void end(const std::string& hint){
  rect(0,650,W,70,dark);rect(0,650,W,2,edge);text(a,50,669,hint,white);framebufferEnd(&fb);pixels=nullptr;
@@ -74,7 +74,7 @@ bool Ui::init(){
 }
 void Ui::close(){if(enabled){framebufferClose(&fb);enabled=false;}pixels=nullptr;}
 bool Ui::graphical()const{return enabled;}
-bool Ui::menu(int selected,bool ready,bool pending,const std::string& version,uint64_t free,bool title,bool fast){
+bool Ui::menu(int selected,bool ready,bool pending,const std::string& version,uint64_t free,bool title,unsigned connections){
  if(!begin("CENTRAL DE INSTALAÇÃO   /   NINTENDO SWITCH"))return false;
  const char* titlev[]={"Baixar jogo","Atualizar jogo / retomar","Jogar","Verificar arquivos","Atualizar aplicativo","Sair"};
  const char* sub[]={"Instale os arquivos originais","Continue ou baixe somente o que mudou","Abra o motor Ikemen NX","Repare arquivos ausentes ou corrompidos","Nova versao pelo GitHub","Fechar o launcher"};
@@ -83,7 +83,7 @@ bool Ui::menu(int selected,bool ready,bool pending,const std::string& version,ui
  card(692,132,541,469);text(a,720,152,"ESTADO DO JOGO",muted);
  text(c,720,190,pending?"INTERROMPIDO":ready?"PRONTO":"NÃO INSTALADO",pending?rgb(255,187,90):ready?green:cyan,490);
  text(a,722,259,"Versão do jogo",muted);text(b,722,288,version,white);
- rect(720,339,482,1,edge);metric(720,356,232,"ESPACO LIVRE",fixed(free/1073741824.,"GiB"));metric(964,356,237,"CONEXOES",fast?"RAPIDO / 3":"NORMAL / 1");
+ rect(720,339,482,1,edge);metric(720,356,232,"ESPACO LIVRE",fixed(free/1073741824.,"GiB"));metric(964,356,237,"CONEXOES",connections==0?"AUTO / 3-10":connections==10?"TURBO / 10":connections==3?"RAPIDO / 3":"NORMAL / 1");
  text(a,720,500,title?"Modo título: OK":"Abra em modo titulo para jogar.",title?green:rgb(255,187,90),490);
  text(a,720,540,"Projeto nao oficial  |  Ikemen NX",muted,490);
  end("D-PAD Selecionar     A Confirmar     Y Alterar modo download     + Sair");return true;

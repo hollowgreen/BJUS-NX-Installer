@@ -1,8 +1,12 @@
-# BJUS NX Installer — 0.1.2 Experimental
+# BJUS NX Installer — 0.1.3 Experimental
 
 Instalador homebrew **não oficial** para tentar executar os recursos de *Beyond Jump Ultimate Stars* (BJUS), criado por Icarus e colaboradores, através do [Ikemen NX v0.3.0](https://github.com/juanp9180-cmyk/ikemen-nx/releases/tag/v0.3.0).
 
 **Este repositório contém apenas o launcher original, sua arte, código, documentação e testes.** Não inclui o jogo, personagens, músicas, gráficos, saves, executáveis de Windows ou o binário do motor Ikemen NX. O motor é obtido diretamente de sua release pública, com hash fixado. Recursos do jogo são solicitados ao servidor de distribuição que o atualizador oficial do BJUS já usa. Não há afiliação com Nintendo, Icarus, Ikemen GO ou Ikemen NX. Os direitos dos recursos permanecem com seus respectivos criadores.
+
+## Atualização 0.1.3
+
+Modo Automático (padrão: testa 3, 6 e 10 conexões, comparando a taxa de bytes realmente recebidos; mantém a melhor, preferindo menos pressão quando a diferença for inferior a 10%), Turbo (10), Rápido (3) e Normal (1), alternáveis por Y. A fila mantém novos arquivos entrando assim que uma transferência termina, sem esperar o maior arquivo do lote. A tela mostra transferências ativas e limite configurado. Se houver erro de transporte, reduz o paralelismo; se o servidor retornar 429/503, pausa e recomenda retomar com menos conexões. Os arquivos parciais e já verificados continuam aproveitados. O ganho real depende da rede, do servidor e do microSD.
 
 ## Atualização 0.1.2
 
@@ -50,7 +54,7 @@ Arquivos são baixados separadamente em `/switch/BJUS/download/` e movidos para 
 
 O BJUS usa uma variante personalizada do Ikemen GO, com APIs adicionais. O Ikemen NX disponível é uma adaptação do motor padrão: **não é uma compilação do motor modificado do BJUS**. Portanto, abertura, interface, controles, desempenho, luta e modos 2.5D/3D/online ainda precisam de confirmação em hardware real. Não prometemos que todos os personagens ou fases executem. O primeiro inicializador usa resolução interna 960x540, carregamento em segundo plano, baixa memória do menu e áudio em fluxo do SD. Partes de Windows são excluídas.
 
-O launcher gráfico e o instalador foram compilados para ARM64 e validada em testes de Linux com dados sintéticos (manifestos assinados, caminhos inseguros, retomada, atualização incremental, reparo, downgrade, preservação de configurações). A assinatura da versão 1.0.16 e o hash do manifesto original foram verificados; cabeçalhos HTTP e tamanhos coincidiram numa amostra de 22 objetos do catálogo. A consulta de metadados pelo código do instalador foi confirmada até a tela de confirmação, sem iniciar o download; a retomada de três conexões simultâneas foi testada com somente três pequenas definições de texto; retomada HTTP 206 com SHA-256 verificada em uma única definição textual de 287 bytes. Não baixamos o catálogo inteiro nem testamos o jogo no Switch. Se o servidor não disponibilizar um objeto, o instalador pausa com erro em vez de alegar sucesso.
+O launcher gráfico e o instalador foram compilados para ARM64 e validada em testes de Linux com dados sintéticos (manifestos assinados, caminhos inseguros, retomada, atualização incremental, reparo, downgrade, preservação de configurações). A assinatura da versão 1.0.16 e o hash do manifesto original foram verificados; cabeçalhos HTTP e tamanhos coincidiram numa amostra de 22 objetos do catálogo. A fila contínua de dez conexões, pausa/retomada e seleção automática também foram testadas com conteúdo sintético local. A consulta de metadados pelo código do instalador foi confirmada até a tela de confirmação, sem iniciar o download; a retomada de três conexões simultâneas foi testada com somente três pequenas definições de texto; retomada HTTP 206 com SHA-256 verificada em uma única definição textual de 287 bytes. Não baixamos o catálogo inteiro nem testamos o jogo no Switch. Se o servidor não disponibilizar um objeto, o instalador pausa com erro em vez de alegar sucesso.
 
 ## Segurança e limites
 

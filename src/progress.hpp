@@ -11,6 +11,28 @@ struct TransferMeter {
  void receive(uint64_t n){received+=n;remaining=n>=remaining?0:remaining-n;}
  void discarded(uint64_t n){remaining+=n;}
 };
+// Bounded auto-tuning: warm up, sample each candidate's actual received
+// throughput, then keep the fastest. Prefer fewer connections when within 10%.
+class AutoConnections {
+ unsigned step_=0,target_=3,best_=3;
+ double since_=-1,measured_at_=-1,best_rate_=0;
+ uint64_t baseline_=0;
+ bool chosen_=false;
+public:
+ unsigned target() const{return target_;}
+ bool chosen() const{return chosen_;}
+ void observe(double now,uint64_t bytes,unsigned active){
+  if(chosen_||active<target_)return;
+  if(since_<0){since_=now;return;}
+  if(now-since_<2.)return;
+  if(measured_at_<0){measured_at_=now;baseline_=bytes;return;}
+  if(now-measured_at_<8.)return;
+  const double rate=double(bytes-baseline_)/(now-measured_at_);
+  if(rate>best_rate_*1.10||step_==0){best_rate_=rate;best_=target_;}
+  if(++step_==3){target_=best_;chosen_=true;return;}
+  target_=step_==1?6:10;since_=-1;measured_at_=-1;
+ }
+};
 class RateEstimator {
  double at_=0,rate_=0,last_change_=0;uint64_t received_=0;bool started_=false,valid_=false;
 public:

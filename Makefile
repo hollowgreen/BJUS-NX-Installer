@@ -12,6 +12,6 @@ out/BJUS.elf: src/main.cpp src/core.cpp src/core.hpp src/installer.cpp src/insta
 	$(CXX) $(CXXFLAGS) src/main.cpp src/core.cpp src/installer.cpp src/ui.cpp $(LDFLAGS) $(LIBS) -o $@
 out/BJUS.nacp: Makefile
 	mkdir -p out
-	nacptool --create "BJUS NX - Instalador" "Comunidade / Ikemen NX" 0.1.2 $@
+	nacptool --create "BJUS NX - Instalador" "Comunidade / Ikemen NX" 0.1.3 $@
 out/BJUS.nro: out/BJUS.elf out/BJUS.nacp assets/icon.jpg
 	elf2nro out/BJUS.elf $@ --icon=assets/icon.jpg --nacp=out/BJUS.nacp

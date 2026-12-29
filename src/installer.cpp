@@ -70,9 +70,13 @@ static int transfer_progress(void* a,curl_off_t total,curl_off_t now,curl_off_t,
 }
 static void configure_http(CURL* c,const std::string& url,Transfer& t,uint64_t offset,bool redirects,bool head=false){
  curl_easy_reset(c);curl_easy_setopt(c,CURLOPT_URL,url.c_str());curl_easy_setopt(c,CURLOPT_SSL_VERIFYPEER,1L);
- curl_easy_setopt(c,CURLOPT_SSL_VERIFYHOST,2L);curl_easy_setopt(c,CURLOPT_PROTOCOLS,(long)CURLPROTO_HTTPS);
+ curl_easy_setopt(c,CURLOPT_SSL_VERIFYHOST,2L);
+#ifdef BJUS_TEST_CA
+ curl_easy_setopt(c,CURLOPT_CAINFO,BJUS_TEST_CA);
+#endif
+ curl_easy_setopt(c,CURLOPT_PROTOCOLS,(long)CURLPROTO_HTTPS);
  curl_easy_setopt(c,CURLOPT_REDIR_PROTOCOLS,(long)CURLPROTO_HTTPS);curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,redirects?1L:0L);curl_easy_setopt(c,CURLOPT_MAXREDIRS,5L);
- curl_easy_setopt(c,CURLOPT_USERAGENT,"BJUS-NX-Installer/0.1.2");curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
+ curl_easy_setopt(c,CURLOPT_USERAGENT,"BJUS-NX-Installer/0.1.3");curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
  curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT,15L);curl_easy_setopt(c,CURLOPT_LOW_SPEED_LIMIT,1024L);curl_easy_setopt(c,CURLOPT_LOW_SPEED_TIME,45L);
  curl_easy_setopt(c,CURLOPT_FAILONERROR,1L);
  if(t.file)curl_easy_setopt(c,CURLOPT_BUFFERSIZE,128L*1024L);curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,recv_data);curl_easy_setopt(c,CURLOPT_WRITEDATA,&t);
@@ -111,63 +115,101 @@ static void download_one(CURL* c,const std::string& url,const std::string& dest,
   // A range request that returns a full body must not be appended.
   if(offset&&code!=206){auto discarded=size_file(part);if(remove(part.c_str()))throw std::runtime_error("Erro limpando parcial");if(meter&&discarded!=UINT64_MAX)meter->discarded(discarded);}
   else if(size_file(part)==bytes&&!file_hash(part,bytes,sha)){if(remove(part.c_str()))throw std::runtime_error("Erro limpando arquivo invalido");if(meter)meter->discarded(bytes);}
+  if(code==429||code==503)throw std::runtime_error("Servidor limitou as conexoes. Aguarde e retome.");
   if(code==404||code==403)throw std::runtime_error("Arquivo nao disponivel no servidor: "+pr.file+" (HTTP "+std::to_string(code)+")");
   if(!cb(pr))throw std::runtime_error("Download pausado.");
   if(attempt==2)throw std::runtime_error("Falha de rede ou integridade: "+pr.file+" (HTTP "+std::to_string(code)+", "+curl_easy_strerror(res)+")");
  }
 }
-// A bounded, single-threaded CURL multi loop: one UI owner and at most three
-// concurrent writes. Every file is still verified by SHA-256 before staging.
+// Keep the pool busy: replace each completed transfer immediately instead
+// of waiting for the largest file in a fixed batch. All writes remain on the
+// UI thread; every completed file is flushed and SHA-256 verified.
 static void batch_download(CURL* fallback,const std::vector<DownloadJob>& jobs,const Feedback& cb,Progress start,TransferMeter& meter,unsigned wanted){
- const unsigned limit=std::max(1u,std::min(3u,wanted));
+ const bool automatic=wanted==0;
+ const unsigned limit=automatic?10u:std::max(1u,std::min(10u,wanted));
+ AutoConnections tuner;
+ auto target=[&](){return automatic?tuner.target():limit;};
  if(limit==1){for(const auto& j:jobs){start.file=j.path;++start.index;download_one(fallback,j.url,j.dest,j.bytes,j.sha,cb,start,false,&meter);start.done+=j.bytes;}return;}
  std::unique_ptr<CURLM, CURLMcode(*)(CURLM*)> multi(curl_multi_init(),curl_multi_cleanup);
  if(!multi){batch_download(fallback,jobs,cb,start,meter,1);return;}
  curl_multi_setopt(multi.get(),CURLMOPT_MAX_TOTAL_CONNECTIONS,(long)limit);
- struct Slot{const DownloadJob* job=nullptr;CURL* easy=nullptr;Transfer transfer;uint64_t offset=0;bool active=false,finished=false,flush_ok=true;CURLcode result=CURLE_OK;long code=0;std::string part;};
- size_t next=0;uint64_t done=start.done;size_t finished_count=start.index;
- while(next<jobs.size()){
-  std::vector<Slot> slots(limit);bool batch_failed=false;
-  auto cleanup=[&](){
-   for(auto& s:slots){if(s.active){curl_multi_remove_handle(multi.get(),s.easy);s.active=false;}if(s.transfer.file){FILE* f=s.transfer.file;s.transfer.file=nullptr;try{durable_close(f,s.part);}catch(...){batch_failed=true;s.flush_ok=false;}}if(s.easy){curl_easy_cleanup(s.easy);s.easy=nullptr;}}
-  };
-  try{
-   size_t used=0;for(;used<limit&&next<jobs.size();++used,++next){auto& s=slots[used];s.job=&jobs[next];const auto& j=*s.job;start.file=j.path;start.index=finished_count+1;start.done=done;
-    if(!cb(start))throw std::runtime_error("Download pausado.");
-    if(file_hash(j.dest,j.bytes,j.sha)){done+=j.bytes;++finished_count;s.job=nullptr;continue;}
-    if(!j.bytes){if(j.sha!=digest(""))throw std::runtime_error("Hash de arquivo vazio invalido");write_atomic(j.dest,"");++finished_count;s.job=nullptr;continue;}
+ curl_multi_setopt(multi.get(),CURLMOPT_MAX_HOST_CONNECTIONS,(long)limit);
+ struct Slot{const DownloadJob* job=nullptr;CURL* easy=nullptr;Transfer transfer;uint64_t offset=0;bool active=false;std::string part;};
+ std::vector<Slot> pool(limit);
+ std::vector<DownloadJob> retry;
+ size_t next=0,finished=start.index;uint64_t done=start.done;
+ bool degraded=false;
+ auto close=[&](Slot& s){
+  if(s.easy){if(s.active)curl_multi_remove_handle(multi.get(),s.easy);s.active=false;curl_easy_cleanup(s.easy);s.easy=nullptr;}
+  if(s.transfer.file){FILE* f=s.transfer.file;s.transfer.file=nullptr;durable_close(f,s.part);}
+ };
+ auto discard_bad_range=[&](Slot& s,long code){
+  if(s.offset&&code&&code!=206&&exists_file(s.part)){auto n=size_file(s.part);if(remove(s.part.c_str()))throw std::runtime_error("Falha limpando parcial invalido");if(n!=UINT64_MAX)meter.discarded(n);}
+ };
+ auto report=[&](){
+  size_t active=0;uint64_t bytes=done;
+  for(auto& s:pool)if(s.job){if(s.active)++active;bytes+=std::min(s.job->bytes,s.offset+s.transfer.written);}
+  if(automatic)tuner.observe(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),meter.received,(unsigned)active);
+  Progress pr=start;pr.file=automatic?std::string(tuner.chosen()?"Auto (otimizado): ":"Auto (testando): ")+std::to_string(active)+" ativos / alvo "+std::to_string(target()):std::string(limit==10?"Turbo: ":"Rapido: ")+std::to_string(active)+" / "+std::to_string(limit)+" ativos";pr.done=bytes;pr.index=finished;
+  pr.net_stats=true;pr.net_received=meter.received;pr.net_remaining=meter.remaining;
+  if(!cb(pr))throw std::runtime_error("Download pausado. Retome pelo menu Atualizar.");
+ };
+ auto finish=[&](Slot& s){done+=s.job->bytes;++finished;s=Slot{};};
+ try{
+  for(;;){
+   // Only free slots are filled, including holes from zero-byte or cached files.
+   for(auto& s:pool)while(!s.job&&next<jobs.size()&&!degraded&&std::count_if(pool.begin(),pool.end(),[](const Slot& x){return x.job!=nullptr;})<target()){
+    s.job=&jobs[next++];const auto& j=*s.job;
+    if((next%8)==1)report();
+    if(file_hash(j.dest,j.bytes,j.sha)){finish(s);continue;}
+    if(!j.bytes){if(j.sha!=digest(""))throw std::runtime_error("Hash de arquivo vazio invalido");write_atomic(j.dest,"");finish(s);continue;}
     make_dirs(parent(j.dest));s.part=j.dest+".part";s.offset=size_file(s.part);if(s.offset==UINT64_MAX)s.offset=0;
-    if(s.offset>=j.bytes){if(file_hash(s.part,j.bytes,j.sha)){replace_file(s.part,j.dest);done+=j.bytes;++finished_count;s.job=nullptr;continue;}if(exists_file(s.part)&&remove(s.part.c_str()))throw std::runtime_error("Falha limpando parcial");if(s.offset==j.bytes)meter.discarded(s.offset);s.offset=0;}
-    s.easy=curl_easy_init();if(!s.easy){batch_failed=true;continue;}
+    if(s.offset>=j.bytes){if(file_hash(s.part,j.bytes,j.sha)){replace_file(s.part,j.dest);finish(s);continue;}if(exists_file(s.part)&&remove(s.part.c_str()))throw std::runtime_error("Falha limpando parcial");if(s.offset==j.bytes)meter.discarded(s.offset);s.offset=0;}
+    s.easy=curl_easy_init();if(!s.easy){degraded=true;break;}
     s.transfer.limit=j.bytes-s.offset;s.transfer.meter=&meter;s.transfer.file=fopen(s.part.c_str(),s.offset?"ab":"wb");if(!s.transfer.file)throw std::runtime_error("Nao foi possivel abrir parcial");
+    // Larger stdio buffers reduce microSD write calls during concurrent I/O.
+    setvbuf(s.transfer.file,nullptr,_IOFBF,128*1024);
     configure_http(s.easy,j.url,s.transfer,s.offset,false);
-    if(curl_multi_add_handle(multi.get(),s.easy)!=CURLM_OK){batch_failed=true;continue;}s.active=true;
+    if(curl_multi_add_handle(multi.get(),s.easy)!=CURLM_OK){degraded=true;break;}s.active=true;
    }
-   if(!batch_failed){
-    for(;;){
-     int running=0;if(curl_multi_perform(multi.get(),&running)!=CURLM_OK){batch_failed=true;break;}
-     int left=0;while(auto* msg=curl_multi_info_read(multi.get(),&left)){if(msg->msg==CURLMSG_DONE)for(auto& s:slots)if(s.easy==msg->easy_handle){s.finished=true;s.result=msg->data.result;curl_easy_getinfo(s.easy,CURLINFO_RESPONSE_CODE,&s.code);break;}}
-     Progress pr=start;pr.file="Modo rapido: "+std::to_string(running)+" conexoes";pr.done=done;pr.index=std::min(start.count,finished_count+(size_t)1);for(auto& s:slots)if(s.job)pr.done+=std::min(s.job->bytes,s.offset+s.transfer.written);pr.net_stats=true;pr.net_received=meter.received;pr.net_remaining=meter.remaining;
-     if(!cb(pr))throw std::runtime_error("Download pausado. Retome pelo menu Atualizar.");
-     if(!running)break;
-     int activity=0;if(curl_multi_wait(multi.get(),nullptr,0,100,&activity)!=CURLM_OK){batch_failed=true;break;}
-     if(!activity)std::this_thread::sleep_for(std::chrono::milliseconds(10));
+   if(degraded)break;
+   report();
+   if(next==jobs.size()&&std::none_of(pool.begin(),pool.end(),[](const Slot& s){return s.job!=nullptr;}))break;
+   int running=0;if(curl_multi_perform(multi.get(),&running)!=CURLM_OK){degraded=true;break;}
+   int left=0;bool completed=false;
+   while(auto* msg=curl_multi_info_read(multi.get(),&left)){
+    if(msg->msg!=CURLMSG_DONE)continue;
+    for(auto& s:pool)if(s.easy==msg->easy_handle){
+     // Copy the CURL message before removing the easy handle.
+     auto result=msg->data.result;long code=0;curl_easy_getinfo(s.easy,CURLINFO_RESPONSE_CODE,&code);close(s);
+     const auto& j=*s.job;
+     if(result==CURLE_OK&&code==(s.offset?206:200)&&file_hash(s.part,j.bytes,j.sha)){replace_file(s.part,j.dest);finish(s);}
+     else{
+      discard_bad_range(s,code);
+      if(code==429||code==503)throw std::runtime_error("Servidor limitou as conexoes. Aguarde e retome no modo Rapido ou Normal.");
+      if(code==403||code==404)throw std::runtime_error("Arquivo indisponivel: "+j.path+" (HTTP "+std::to_string(code)+")");
+      // A transport/hash error retains partials and reduces pressure rather
+      // than bombarding a failing server with more connections.
+      degraded=true;break;
+     }
+     completed=true;break;
     }
+    if(degraded)break;
    }
-   cleanup();
-   // Reuse successfully fetched files; any failed job falls back to the proven
-   // sequential downloader with its retained partial data.
-   for(auto& s:slots)if(s.job){
-    const auto& j=*s.job;if(!s.flush_ok)throw std::runtime_error("Falha gravando arquivo parcial: "+j.path);if(s.finished&&s.result==CURLE_OK&&s.code==(s.offset?206:200)&&file_hash(s.part,j.bytes,j.sha)){replace_file(s.part,j.dest);}
-    else {
-     if(s.offset&&s.code&&s.code!=206&&exists_file(s.part)){auto n=size_file(s.part);if(remove(s.part.c_str()))throw std::runtime_error("Falha limpando parcial invalido");if(n!=UINT64_MAX)meter.discarded(n);}
-     Progress pr=start;pr.file=j.path;pr.done=done;pr.index=finished_count+1;
-     download_one(fallback,j.url,j.dest,j.bytes,j.sha,cb,pr,false,&meter);
-    }
-    done+=j.bytes;++finished_count;
-   }
-  }catch(...){cleanup();throw;}
- }
+   if(degraded)break;
+   if(completed)continue; // refill immediately, even when one large file remains
+   report();
+   int activity=0;if(curl_multi_wait(multi.get(),nullptr,0,100,&activity)!=CURLM_OK){degraded=true;break;}
+   if(!activity)std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  if(degraded){
+   for(auto& s:pool)if(s.job){long code=0;if(s.easy)curl_easy_getinfo(s.easy,CURLINFO_RESPONSE_CODE,&code);close(s);discard_bad_range(s,code);retry.push_back(*s.job);s=Slot{};}
+   retry.insert(retry.end(),jobs.begin()+next,jobs.end());
+   start.done=done;start.index=finished;start.file="Conexao instavel: reduzindo velocidade";
+   if(!cb(start))throw std::runtime_error("Download pausado.");
+   batch_download(fallback,retry,cb,start,meter,limit>3?3:1);
+  }
+ }catch(...){for(auto& s:pool)if(s.job){long code=0;if(s.easy)curl_easy_getinfo(s.easy,CURLINFO_RESPONSE_CODE,&code);try{close(s);discard_bad_range(s,code);}catch(...){} }throw;}
 }
 static bool same(const Entry& a,const Entry& b){return a.path==b.path&&a.sha==b.sha&&a.size==b.size;}
 void sync_manifest(const Paths& p,const Manifest& target,const Fetch& fetch,const Feedback& cb,const Confirm& confirm,const std::function<uint64_t()>& free_bytes,bool repair,const BatchFetch& batch){

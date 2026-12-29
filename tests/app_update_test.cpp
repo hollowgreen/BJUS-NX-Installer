@@ -17,6 +17,6 @@ int main(int argc,char**argv){
  rejected=false;try{parse_app_release("["+item("0.1.3","00")+"]","0.1.2");}catch(...){rejected=true;}assert(rejected);
  TransferMeter meter;meter.reset(10000000);meter.receive(2000000);assert(meter.remaining==8000000&&meter.received==2000000);meter.discarded(1000000);assert(meter.remaining==9000000);meter.receive(4000000);assert(meter.received==6000000&&meter.remaining==5000000);
  RateEstimator rate;rate.sample(20,0);rate.sample(22,2000000);assert(rate.valid()&&rate.bytes_per_second()==1000000&&rate.eta(8000000)=="8s");rate.sample(23,3000000);assert(rate.eta(61000000)=="1m 1s");rate.sample(29,3000000);assert(rate.bytes_per_second()==0&&rate.eta(8000000)=="--");rate.reset();assert(!rate.valid());
- if(argc>=2){assert(validate_launcher_nro(argv[1],"0.1.2"));assert(!validate_launcher_nro(argv[1],"0.1.1"));auto p="/tmp/bjus-invalid-"+std::to_string(getpid());write_atomic(p,"not a nro");assert(!validate_launcher_nro(p,"0.1.2"));remove(p.c_str());}
+ if(argc>=2){assert(validate_launcher_nro(argv[1],"0.1.3"));assert(!validate_launcher_nro(argv[1],"0.1.1"));auto p="/tmp/bjus-invalid-"+std::to_string(getpid());write_atomic(p,"not a nro");assert(!validate_launcher_nro(p,"0.1.2"));remove(p.c_str());}
  std::cout<<"PASS: app release semantic versions, strict repository URL, invalid digest rejection, NRO metadata verification, actual transferred bytes, resume, retries and ETA\n";
 }
