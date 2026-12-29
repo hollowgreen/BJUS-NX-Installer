@@ -64,6 +64,61 @@ Latest parse_latest(const std::string& text){
  l.size=(uint64_t)n;return l;
 }
 std::string object_url(const Entry& e){return std::string(BASE)+"objects/"+e.sha.substr(0,2)+"/"+e.sha;}
+static uint64_t version_number(std::string v){
+ if(v.size()&&v[0]=='v')v.erase(0,1);
+ uint64_t out=0;size_t begin=0;
+ for(int i=0;i<3;++i){size_t end=v.find('.',begin);
+  if((i==2)!=(end==std::string::npos))return 0;
+  auto part=v.substr(begin,end-begin);
+  if(part.empty()||part.size()>4||part.find_first_not_of("0123456789")!=std::string::npos||(part.size()>1&&part[0]=='0'))return 0;
+  out=out*10000+std::stoul(part);begin=end+1;
+ }
+ return out;
+}
+AppRelease parse_app_release(const std::string& releases,const std::string& current){
+ auto j=parse(releases);if(!json_is_array(j.get()))throw std::runtime_error("Resposta do GitHub invalida");
+ AppRelease best;uint64_t newest=version_number(current),newest_seen=newest;if(!newest)throw std::runtime_error("Versao atual invalida");
+ size_t i,k;json_t *r,*a;
+ json_array_foreach(j.get(),i,r){
+  if(!json_is_false(json_object_get(r,"draft")))continue;
+  try{
+   auto tag=str(r,"tag_name");auto v=version_number(tag);if(!v||tag[0]!='v')continue;newest_seen=std::max(newest_seen,v);if(v<=newest)continue;
+   auto assets=json_object_get(r,"assets");if(!json_is_array(assets))continue;
+   json_array_foreach(assets,k,a){
+    try{
+     if(str(a,"name")!="BJUS.nro"||str(a,"state")!="uploaded")continue;
+     auto sha=lower(str(a,"digest"));auto url=str(a,"browser_download_url");auto n=num(a,"size");
+     const auto expected="https://github.com/hollowgreen/BJUS-NX-Installer/releases/download/"+tag+"/BJUS.nro";
+     if(sha.rfind("sha256:",0)!=0||!hexstr(sha.substr(7),64)||url!=expected||n<0x80||n>32*1024*1024)continue;
+     newest=v;best={tag.substr(1),url,sha.substr(7),(uint64_t)n};break;
+    }catch(const std::exception&){}
+   }
+  }catch(const std::exception&){}
+ }
+ if(newest_seen>newest)throw std::runtime_error("Existe nova versao mas o arquivo do GitHub nao foi validado.");
+ return best;
+}
+static uint32_t r32(const unsigned char* b){return uint32_t(b[0])|(uint32_t(b[1])<<8)|(uint32_t(b[2])<<16)|(uint32_t(b[3])<<24);}
+static uint64_t r64(const unsigned char* b){return uint64_t(r32(b))|(uint64_t(r32(b+4))<<32);}
+bool validate_launcher_nro(const std::string& path,const std::string& version){
+ // Validate the NRO header, bounded ASET/NACP, app identity and version.
+ struct stat st{};if(stat(path.c_str(),&st)||!S_ISREG(st.st_mode)||st.st_size<0x80||st.st_size>32*1024*1024)return false;
+ const auto len=(uint64_t)st.st_size;FILE* f=fopen(path.c_str(),"rb");if(!f)return false;
+ unsigned char h[0x80]={};bool good=false;
+ if(fread(h,1,sizeof h,f)==sizeof h&&!memcmp(h+0x10,"NRO0",4)){
+  uint64_t base=r32(h+0x18);unsigned char a[56]={};
+  if(base>=0x80&&base<=len-sizeof a&&fseek(f,(long)base,SEEK_SET)==0&&fread(a,1,sizeof a,f)==sizeof a&&!memcmp(a,"ASET",4)){
+   uint64_t off=r64(a+24),size=r64(a+32);
+   if(off>=sizeof a&&off<=len-base&&size==0x4000&&size<=len-base-off){
+    unsigned char buf[0x4000]={};if(fseek(f,(long)(base+off),SEEK_SET)==0&&fread(buf,1,sizeof buf,f)==sizeof buf){
+     size_t n=0;while(n<512&&buf[n])++n;size_t v=0;while(v<16&&buf[0x3060+v])++v;
+     good=n<512&&v<16&&std::string((char*)buf,n)=="BJUS NX - Instalador"&&std::string((char*)buf+0x3060,v)==version;
+    }
+   }
+  }
+ }
+ fclose(f);return good;
+}
 std::string config_text(){return R"INI([Common]
 Air = data/add004_zss/common.air, data/add004_zss/vp/VP_Common.air
 Cmd = data/add004_zss/common.cmd, data/add004_zss/vp/VP_Common.cmd, data/add004_zss/SD_TAG/SD_tag_commands.cmd
