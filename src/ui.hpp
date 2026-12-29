@@ -2,8 +2,11 @@
 #include <string>
 #include "installer.hpp"
 namespace bjus {
+enum class ChargeState { Unknown, Unplugged, Connected, Charging };
+struct BatteryState { int percent=-1; ChargeState charge=ChargeState::Unknown; };
 class Ui {
 public:
+ void setBattery(BatteryState value);
  bool init();
  void close();
  bool graphical()const;

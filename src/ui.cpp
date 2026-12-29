@@ -16,6 +16,7 @@ namespace {
 constexpr int W=1280,H=720;
 constexpr u32 rgb(int r,int g,int b){return RGBA8_MAXALPHA(r,g,b);}
 constexpr u32 cyan=rgb(66,209,246),white=rgb(238,247,255),muted=rgb(144,174,195),panel=rgb(18,37,56),edge=rgb(45,75,97),green=rgb(101,220,145),dark=rgb(9,20,35);
+BatteryState battery;
 Framebuffer fb{};bool enabled=false;u32* pixels=nullptr;unsigned stride=0;
 struct Font{unsigned w,h;const uint8_t* adv;std::vector<uint8_t> bitmap;};
 Font a{},b{},c{};
@@ -45,6 +46,16 @@ void text(Font& f,int x,int y,const std::string&s,u32 color,int limit=W){
 void wrap(Font& f,int x,int y,std::string msg,u32 color,int max,int lines=4){
  for(int n=0;n<lines&&!msg.empty();++n){size_t cut=msg.size();while(cut>1&&width(f,msg.substr(0,cut))>max)--cut;if(cut<msg.size()){size_t sp=msg.rfind(' ',cut);if(sp!=std::string::npos&&sp>0)cut=sp;}text(f,x,y,msg.substr(0,cut),color,max);y+=f.h+4;msg.erase(0,cut);while(!msg.empty()&&msg[0]==' ')msg.erase(0,1);}
 }
+void battery_widget(){
+ const bool known=battery.percent>=0&&battery.percent<=100;
+ u32 color=!known?muted:battery.percent<=15?rgb(255,155,78):battery.charge==ChargeState::Charging?green:cyan;
+ card(778,17,247,75,dark,edge);
+ rounded(794,29,51,26,5,color);rounded(797,32,45,20,3,dark);rect(846,36,5,12,color);
+ if(known&&battery.percent>0)rect(800,35,std::max(1,39*battery.percent/100),14,color);
+ text(b,861,20,known?std::to_string(battery.percent)+"%":"--%",white,153);
+ const char* label=battery.charge==ChargeState::Charging?"Carregando":battery.charge==ChargeState::Connected?"Conectado":battery.charge==ChargeState::Unplugged?"Na bateria":"Sem leitura";
+ text(a,795,55,label,color,215);
+}
 bool begin(const std::string& subtitle){
  if(!enabled)return false;u32 sb=0;pixels=(u32*)framebufferBegin(&fb,&sb);if(!pixels){framebufferClose(&fb);enabled=false;consoleInit(nullptr);return false;}stride=sb/4;
  for(int y=0;y<H;++y){const int shade=y/72;std::fill(pixels+y*stride,pixels+y*stride+W,rgb(7+shade,18+shade,32+2*shade));}
@@ -52,7 +63,7 @@ bool begin(const std::string& subtitle){
  for(int y=0;y<H;++y){int x=1080-y/3;rect(x,y,W-x,1,rgb(10,29,47));rect(x-10,y,3,1,rgb(24,65,88));}
  rect(0,0,W,5,cyan);rect(0,105,W,1,edge);
  text(c,48,20,"BJUS NX",white);text(a,50,74,subtitle,muted);
- rounded(1040,33,193,49,20,edge);rounded(1042,35,189,45,18,dark);text(a,1062,42,"VERSÃO 0.1.3",cyan);return true;
+ battery_widget();rounded(1040,33,193,49,20,edge);rounded(1042,35,189,45,18,dark);text(a,1062,42,"VERSÃO 0.1.4",cyan);return true;
 }
 void end(const std::string& hint){
  rect(0,650,W,70,dark);rect(0,650,W,2,edge);text(a,50,669,hint,white);framebufferEnd(&fb);pixels=nullptr;
@@ -60,6 +71,7 @@ void end(const std::string& hint){
 std::string fixed(double v,const char* unit){char s[64];snprintf(s,sizeof s,"%.2f %s",v,unit);return s;}
 void metric(int x,int y,int w,const std::string& label,const std::string& val){card(x,y,w,119);text(a,x+22,y+15,label,muted,w-36);text(b,x+22,y+52,val,white,w-36);}
 }
+void Ui::setBattery(BatteryState value){battery=value;}
 bool Ui::init(){
  try{
  if(!load(a,fonts::small_w,fonts::small_h,fonts::small_raw,fonts::small_adv,fonts::small_data,sizeof fonts::small_data)||!load(b,fonts::medium_w,fonts::medium_h,fonts::medium_raw,fonts::medium_adv,fonts::medium_data,sizeof fonts::medium_data)||!load(c,fonts::large_w,fonts::large_h,fonts::large_raw,fonts::large_adv,fonts::large_data,sizeof fonts::large_data))return false;

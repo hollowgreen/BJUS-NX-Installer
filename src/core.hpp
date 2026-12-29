@@ -33,7 +33,7 @@ Manifest parse_signed(const std::string& bytes,const std::string& sig,const std:
 struct Latest { std::string manifest,sig,sha,version; int64_t seq; uint64_t size; };
 Latest parse_latest(const std::string& text);
 std::string object_url(const Entry& e);
-constexpr const char* APP_VERSION="0.1.3";
+constexpr const char* APP_VERSION="0.1.4";
 constexpr const char* APP_FALLBACK="https://raw.githubusercontent.com/hollowgreen/BJUS-NX-Installer/main/updates/releases.json";
 constexpr const char* APP_REPO="https://api.github.com/repos/hollowgreen/BJUS-NX-Installer/releases?per_page=10";
 struct AppRelease {std::string version,url,sha;uint64_t size=0;};

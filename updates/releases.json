@@ -2,14 +2,14 @@
   {
     "draft": false,
     "prerelease": true,
-    "tag_name": "v0.1.3",
+    "tag_name": "v0.1.4",
     "assets": [
       {
         "name": "BJUS.nro",
         "state": "uploaded",
-        "size": 1099214,
-        "digest": "sha256:b39f8f5518550cd79c5e6aafe301fec96861a7bae3a29f36ba0c77429f7bcd71",
-        "browser_download_url": "https://github.com/hollowgreen/BJUS-NX-Installer/releases/download/v0.1.3/BJUS.nro"
+        "size": 1103310,
+        "digest": "sha256:27b9d6d21f0206032ad313e5c7798255067620a2a5058ed702d7c9982b578f66",
+        "browser_download_url": "https://github.com/hollowgreen/BJUS-NX-Installer/releases/download/v0.1.4/BJUS.nro"
       }
     ]
   }

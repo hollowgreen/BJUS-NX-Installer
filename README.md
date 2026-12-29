@@ -1,8 +1,14 @@
-# BJUS NX Installer — 0.1.3 Experimental
+# BJUS NX Installer — 0.1.4 Experimental
 
 Instalador homebrew **não oficial** para tentar executar os recursos de *Beyond Jump Ultimate Stars* (BJUS), criado por Icarus e colaboradores, através do [Ikemen NX v0.3.0](https://github.com/juanp9180-cmyk/ikemen-nx/releases/tag/v0.3.0).
 
 **Este repositório contém apenas o launcher original, sua arte, código, documentação e testes.** Não inclui o jogo, personagens, músicas, gráficos, saves, executáveis de Windows ou o binário do motor Ikemen NX. O motor é obtido diretamente de sua release pública, com hash fixado. Recursos do jogo são solicitados ao servidor de distribuição que o atualizador oficial do BJUS já usa. Não há afiliação com Nintendo, Icarus, Ikemen GO ou Ikemen NX. Os direitos dos recursos permanecem com seus respectivos criadores.
+
+## Atualização 0.1.4
+
+- Indicador de bateria do console no menu e no download, com porcentagem e estado de carregamento, atualizado periodicamente.
+- Se o serviço de energia não estiver disponível, o launcher continua funcionando e mostra `--%`. Se apenas o estado exato estiver indisponível, indica a conexão do carregador quando possível.
+- O funcionamento não altera as configurações de energia, arquivos do jogo, downloads parciais nem modos de conexão.
 
 ## Atualização 0.1.3
 

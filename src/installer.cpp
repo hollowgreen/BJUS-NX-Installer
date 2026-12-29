@@ -76,7 +76,7 @@ static void configure_http(CURL* c,const std::string& url,Transfer& t,uint64_t o
 #endif
  curl_easy_setopt(c,CURLOPT_PROTOCOLS,(long)CURLPROTO_HTTPS);
  curl_easy_setopt(c,CURLOPT_REDIR_PROTOCOLS,(long)CURLPROTO_HTTPS);curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,redirects?1L:0L);curl_easy_setopt(c,CURLOPT_MAXREDIRS,5L);
- curl_easy_setopt(c,CURLOPT_USERAGENT,"BJUS-NX-Installer/0.1.3");curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
+ curl_easy_setopt(c,CURLOPT_USERAGENT,"BJUS-NX-Installer/0.1.4");curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
  curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT,15L);curl_easy_setopt(c,CURLOPT_LOW_SPEED_LIMIT,1024L);curl_easy_setopt(c,CURLOPT_LOW_SPEED_TIME,45L);
  curl_easy_setopt(c,CURLOPT_FAILONERROR,1L);
  if(t.file)curl_easy_setopt(c,CURLOPT_BUFFERSIZE,128L*1024L);curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,recv_data);curl_easy_setopt(c,CURLOPT_WRITEDATA,&t);

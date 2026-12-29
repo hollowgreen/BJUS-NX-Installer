@@ -36,6 +36,35 @@ static bool ensure_crypto(){
  return crypto_ready;
 }
 static uint64_t ticks=0;
+static bool battery_psm=false;
+static BatteryState battery;
+static uint64_t battery_tick=0;
+static bool refresh_battery(bool force=false){
+ const auto now=armGetSystemTick();
+ if(!battery_psm||(!force&&now-battery_tick<2*armGetSystemTickFreq()))return false;
+ battery_tick=now;
+ BatteryState next;
+ u32 percent=0;
+ if(R_SUCCEEDED(psmGetBatteryChargePercentage(&percent))&&percent<=100)next.percent=(int)percent;
+ PsmBatteryChargeInfoFields fields{};
+ if(R_SUCCEEDED(psmGetBatteryChargeInfoFields(&fields))){
+  if(fields.battery_charging)next.charge=ChargeState::Charging;
+  else if(fields.charger_type==PsmChargerType_Unconnected)next.charge=ChargeState::Unplugged;
+  else if(fields.charger_type==PsmChargerType_EnoughPower||fields.charger_type==PsmChargerType_LowPower||fields.charger_type==PsmChargerType_NotSupported)next.charge=ChargeState::Connected;
+ }else{
+  PsmChargerType type;
+  if(R_SUCCEEDED(psmGetChargerType(&type))){
+   if(type==PsmChargerType_Unconnected)next.charge=ChargeState::Unplugged;
+   else if(type==PsmChargerType_EnoughPower||type==PsmChargerType_LowPower||type==PsmChargerType_NotSupported)next.charge=ChargeState::Connected;
+  }
+ }
+ const bool changed=next.percent!=battery.percent||next.charge!=battery.charge;
+ battery=next;ui.setBattery(battery);return changed;
+}
+static std::string battery_text(){
+ const char* status=battery.charge==ChargeState::Charging?"Carregando":battery.charge==ChargeState::Connected?"Conectado":battery.charge==ChargeState::Unplugged?"Na bateria":"Sem leitura";
+ return "Bateria: "+(battery.percent<0?std::string("--%"):std::to_string(battery.percent)+"%")+" | "+status;
+}
 static RateEstimator rate;
 static uint64_t free_space(){s64 out=0;auto fs=fsdevGetDeviceFileSystem("sdmc");if(!fs||R_FAILED(fsFsGetFreeSpace(fs,"/",&out)))return 0;return out>0?(uint64_t)out:0;}
 static std::string clip(const std::string& s,size_t width=63){return s.size()<=width?s:s.substr(0,width-3)+"...";}
@@ -45,7 +74,7 @@ static void head(const char* sub){
  printf("\x1b[1;36m                    B J U S   /   N X\x1b[0m\n");
  printf("              BEYOND JUMP ULTIMATE STARS\n");
  printf("\x1b[36m==============================================================\x1b[0m\n\n");
- printf("  %s\n\n",sub);
+ printf("  %s\n  %s\n\n",sub,battery_text().c_str());
 }
 static void footer(const char* text){printf("\n\x1b[36m--------------------------------------------------------------\x1b[0m\n  %s\n",text);consoleUpdate(nullptr);}
 static bool loop(){if(!appletMainLoop()){exiting=true;return false;}padUpdate(&pad);return true;}
@@ -55,7 +84,7 @@ static bool feedback(const Progress& p){
  auto now=armGetSystemTick();
  if(p.net_stats)rate.sample((double)now/armGetSystemTickFreq(),p.net_received);
  if(now-ticks<armGetSystemTickFreq()/2&&p.phase!="Pronto")return true;
- ticks=now;
+ ticks=now;refresh_battery();
  if(ui.progress(p,rate))return true;
  head(p.phase.c_str());printf("  %s\n\n",clip(p.file).c_str());
  double frac=p.total?std::min(1.0,(double)p.done/(double)p.total):0.0;
@@ -83,11 +112,14 @@ static void dialog(std::string title,std::string msg){
 }
 int main(int argc,char**argv){
  (void)argc;(void)argv;
- log_step("BJUS NX 0.1.3 - main entered",true);
+ log_step("BJUS NX 0.1.4 - main entered",true);
  padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);padUpdate(&pad);log_step("pad initialized");
  const bool safe_mode=(padGetButtons(&pad)&HidNpadButton_L)!=0;
  log_step("framebuffer init begin");
  if(!safe_mode&&ui.init())log_step("framebuffer init ok");else{consoleInit(nullptr);log_step(safe_mode?"manual console mode":"console fallback ok");}
+ battery_psm=R_SUCCEEDED(psmInitialize());
+ if(battery_psm)refresh_battery(true);
+ log_step(battery_psm?"battery service initialized":"battery service unavailable (continuing)");
  Paths paths("sdmc:/switch/BJUS");log_step("paths initialized");
  // Render the menu before starting either networking or libsodium.
  bool sockets=false,net=false;
@@ -103,7 +135,7 @@ int main(int argc,char**argv){
   if(first_menu)log_step("state checked");
   const AppletType type=appletGetAppletType();bool title_mode=(type==AppletType_Application||type==AppletType_SystemApplication);
   const char* options[]={"Baixar jogo","Atualizar jogo / retomar","Jogar","Verificar arquivos","Atualizar aplicativo (GitHub)","Sair"};
-  if(!ui.menu(selected,ready,pending,version,free_space(),title_mode,connections)){head("INSTALADOR EXPERIMENTAL 0.1.3");
+  if(!ui.menu(selected,ready,pending,version,free_space(),title_mode,connections)){head("INSTALADOR EXPERIMENTAL 0.1.4");
   printf("  BJUS: %-18s  SD livre: %.2f GiB\n",version.c_str(),free_space()/1073741824.);
   printf("  Estado: %s\n\n",pending?"Instalacao interrompida - retome":ready?"Pronto para testar":"Aguardando download");
   for(int i=0;i<6;++i)printf("  %s%s %s%s\x1b[0m\n",i==selected?"\x1b[1;36m":"",i==selected?">":" ",options[i],(i==2&&!ready)?" [bloqueado]":"");
@@ -113,7 +145,7 @@ int main(int argc,char**argv){
   footer("Direcional selecionar     A confirmar     Y modo     + sair");}
   if(first_menu){log_step("menu rendered");first_menu=false;}
   bool action=false;
-  while(loop()){auto keys=padGetButtonsDown(&pad);if(keys&HidNpadButton_Plus){exiting=true;break;}if(keys&HidNpadButton_Y){connections=connections==0?10:connections==10?3:connections==3?1:0;break;}if(keys&HidNpadButton_AnyUp){selected=(selected+5)%6;break;}if(keys&HidNpadButton_AnyDown){selected=(selected+1)%6;break;}if(keys&HidNpadButton_A){action=true;break;}svcSleepThread(16000000);}
+  while(loop()){auto keys=padGetButtonsDown(&pad);if(keys&HidNpadButton_Plus){exiting=true;break;}if(keys&HidNpadButton_Y){connections=connections==0?10:connections==10?3:connections==3?1:0;break;}if(keys&HidNpadButton_AnyUp){selected=(selected+5)%6;break;}if(keys&HidNpadButton_AnyDown){selected=(selected+1)%6;break;}if(keys&HidNpadButton_A){action=true;break;}if(refresh_battery())break;svcSleepThread(16000000);}
   if(exiting)break;
   if(!action)continue;
   if(selected==5)break;
@@ -149,6 +181,7 @@ int main(int argc,char**argv){
   }catch(const std::exception& e){log_step("sync stopped with recoverable error");appletSetMediaPlaybackState(false);fsdevCommitDevice("sdmc");if(!exiting)dialog("Instalador",e.what());}
   ticks=0;
  }
+ if(battery_psm)psmExit();
  if(net)curl_global_cleanup();
  if(sockets)socketExit();
  log_step("normal exit");if(ui.graphical())ui.close();else consoleExit(nullptr);return 0;
