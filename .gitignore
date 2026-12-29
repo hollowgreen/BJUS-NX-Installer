@@ -1,0 +1,6 @@
+out/
+checks/
+*.nro
+*.elf
+*.nacp
+*.zip
