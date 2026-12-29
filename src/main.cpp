@@ -6,10 +6,32 @@
 #include <algorithm>
 #include <chrono>
 #include <string>
+#include <unistd.h>
 using namespace bjus;
 static PadState pad;
 static bool exiting=false;
-static Paths paths("sdmc:/switch/BJUS");
+static constexpr const char* bootlog="sdmc:/switch/BJUS/boot.log";
+static void log_step(const char* step,bool reset=false){
+ FILE* f=fopen(bootlog,reset?"w":"a"); if(!f)return;
+ fprintf(f,"%s\n",step); fflush(f); fclose(f);
+}
+// The packaged libsodium's default backend opens /dev/urandom and calls
+// sodium_misuse() if the POSIX random device is absent. Horizon uses libnx's
+// OS-seeded ChaCha CSPRNG instead. No security checks are relaxed.
+static const char* nx_rng_name(){return "libnx-os-seeded-chacha";}
+static uint32_t nx_rng_u32(){uint32_t v=0;randomGet(&v,sizeof v);return v;}
+static void nx_rng_buf(void* buf,size_t n){randomGet(buf,n);}
+static randombytes_implementation nx_rng={nx_rng_name,nx_rng_u32,nullptr,nullptr,nx_rng_buf,nullptr};
+static bool crypto_ready=false;
+static bool ensure_crypto(){
+ if(crypto_ready)return true;
+ log_step("configure native CSPRNG");
+ if(randombytes_set_implementation(&nx_rng)!=0){log_step("randombytes_set_implementation failed");return false;}
+ log_step("sodium_init begin");
+ crypto_ready=sodium_init()>=0;
+ log_step(crypto_ready?"sodium_init ok":"sodium_init failed");
+ return crypto_ready;
+}
 static uint64_t ticks=0;
 static uint64_t free_space(){s64 out=0;auto fs=fsdevGetDeviceFileSystem("sdmc");if(!fs||R_FAILED(fsFsGetFreeSpace(fs,"/",&out)))return 0;return out>0?(uint64_t)out:0;}
 static std::string clip(const std::string& s,size_t width=63){return s.size()<=width?s:s.substr(0,width-3)+"...";}
@@ -49,22 +71,33 @@ static void dialog(std::string title,std::string msg){
  while(loop()){if(padGetButtonsDown(&pad)&(HidNpadButton_A|HidNpadButton_B))break;svcSleepThread(16000000);}
 }
 int main(int argc,char**argv){
- (void)argc;(void)argv;consoleInit(nullptr);padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);
- if(sodium_init()<0){dialog("Erro","Criptografia indisponivel");consoleExit(nullptr);return 1;}
- bool sockets=R_SUCCEEDED(socketInitializeDefault());bool net=sockets&&curl_global_init(CURL_GLOBAL_DEFAULT)==CURLE_OK;
+ (void)argc;(void)argv;
+ log_step("BJUS NX 0.1.1 - main entered",true);
+ consoleInit(nullptr);log_step("consoleInit ok");
+ padConfigureInput(1,HidNpadStyleSet_NpadStandard);padInitializeDefault(&pad);log_step("pad initialized");
+ Paths paths("sdmc:/switch/BJUS");log_step("paths initialized");
+ // Render the menu before starting either networking or libsodium.
+ bool sockets=false,net=false;
+ bool first_menu=true;
  int selected=0;
  while(!exiting){
-  bool ready=game_ready(paths), pending=exists_any(paths.pending);
-  std::string version="Nao instalado";try{version=load_local(paths).version;}catch(...){}
+  bool pending=exists_any(paths.pending),has_manifest=exists_file(paths.state);
+  if(first_menu)log_step("local files checked");
+  bool ready=false;std::string version="Nao instalado";
+  if(has_manifest&&ensure_crypto()){
+   ready=game_ready(paths);try{version=load_local(paths).version;}catch(...){version="Registro invalido";}
+  }
+  if(first_menu)log_step("state checked");
   const AppletType type=appletGetAppletType();bool title_mode=(type==AppletType_Application||type==AppletType_SystemApplication);
   const char* options[]={"Baixar jogo","Atualizar / retomar","Jogar","Verificar arquivos","Sair"};
-  head("INSTALADOR EXPERIMENTAL 0.1.0");
+  head("INSTALADOR EXPERIMENTAL 0.1.1");
   printf("  BJUS: %-18s  SD livre: %.2f GiB\n",version.c_str(),free_space()/1073741824.);
   printf("  Estado: %s\n\n",pending?"Instalacao interrompida - retome":ready?"Pronto para testar":"Aguardando download");
   for(int i=0;i<5;++i)printf("  %s%s %s%s\x1b[0m\n",i==selected?"\x1b[1;36m":"",i==selected?">":" ",options[i],(i==2&&!ready)?" [bloqueado]":"");
   printf("\n  %s\n",title_mode?"Modo titulo: OK":"Abra segurando R sobre um jogo para jogar.");
   printf("  Jogo por Icarus / motor por Ikemen NX. Projeto nao oficial.\n");
   footer("Direcional selecionar     A confirmar     + sair");
+  if(first_menu){log_step("menu rendered");first_menu=false;}
   bool action=false;
   while(loop()){auto keys=padGetButtonsDown(&pad);if(keys&HidNpadButton_Plus){exiting=true;break;}if(keys&HidNpadButton_AnyUp){selected=(selected+4)%5;break;}if(keys&HidNpadButton_AnyDown){selected=(selected+1)%5;break;}if(keys&HidNpadButton_A){action=true;break;}svcSleepThread(16000000);}
   if(exiting)break;
@@ -79,16 +112,22 @@ int main(int argc,char**argv){
    if(R_FAILED(rc)){dialog("Erro abrindo jogo","Nao foi possivel iniciar o motor (codigo "+std::to_string(rc)+").");continue;}
    exiting=true;break;
   }
+  log_step("download/update selected");
+  if(!ensure_crypto()){dialog("Erro","Criptografia indisponivel. Consulte boot.log.");continue;}
+  if(!sockets){log_step("socketInitialize begin");sockets=R_SUCCEEDED(socketInitializeDefault());log_step(sockets?"socketInitialize ok":"socketInitialize failed");}
+  if(sockets&&!net){log_step("curl_global_init begin");net=curl_global_init(CURL_GLOBAL_DEFAULT)==CURLE_OK;log_step(net?"curl_global_init ok":"curl_global_init failed");}
   if(!net){dialog("Rede indisponivel","Verifique a conexao do Switch e reabra o app.");continue;}
   try{
+   log_step("sync begin");
    appletSetMediaPlaybackState(true);
    sync_game(paths,feedback,confirm,free_space,selected==3);
+   log_step("sync completed");
    appletSetMediaPlaybackState(false);fsdevCommitDevice("sdmc");
-   dialog("Instalacao concluida","Arquivos verificados. Selecione Jogar. O funcionamento do BJUS completo depende da compatibilidade do motor no Switch.");
-  }catch(const std::exception& e){appletSetMediaPlaybackState(false);fsdevCommitDevice("sdmc");if(!exiting)dialog("Instalador",e.what());}
+   dialog("Instalacao concluida","Procedimento concluido. Selecione Jogar. O funcionamento do BJUS completo depende da compatibilidade do motor no Switch.");
+  }catch(const std::exception& e){log_step("sync stopped with recoverable error");appletSetMediaPlaybackState(false);fsdevCommitDevice("sdmc");if(!exiting)dialog("Instalador",e.what());}
   ticks=0;
  }
  if(net)curl_global_cleanup();
  if(sockets)socketExit();
- consoleExit(nullptr);return 0;
+ log_step("normal exit");consoleExit(nullptr);return 0;
 }

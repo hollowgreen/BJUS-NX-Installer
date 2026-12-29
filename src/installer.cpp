@@ -116,7 +116,7 @@ static void download_one(CURL* c,const std::string& url,const std::string& dest,
 static bool same(const Entry& a,const Entry& b){return a.path==b.path&&a.sha==b.sha&&a.size==b.size;}
 void sync_manifest(const Paths& p,const Manifest& target,const Fetch& fetch,const Feedback& cb,const Confirm& confirm,const std::function<uint64_t()>& free_bytes,bool repair){
  make_dirs(p.root);make_dirs(p.game);make_dirs(p.stage);
- Manifest old;try{old=load_local(p);}catch(...){}
+ Manifest old;if(exists_file(p.state)){try{old=load_local(p);}catch(...){}}
  const bool pending=exists_any(p.pending);
  auto m=pending?load_record(p.pending):target;
  if(old.seq>m.seq)throw std::runtime_error("Servidor anunciou uma versao anterior; recusado.");
